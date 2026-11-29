@@ -42,7 +42,7 @@ Before installing, disable any existing automations or scripts that control the 
 ## How It Works
 
 - **Automatic**: Reads physical state, vehicle data, and Shelly sensors; calculates the margin until departure time; under verified conditions, can reduce the EV limit using a slow, anti-oscillation policy.
-- **Manual**: Automatic management hands control of the session over to the user until physical disconnection.
+- **Manual**: Automatic management hands control over to the user until physical disconnection or an explicit return to Automatic. During an active charge, returning to Automatic relinquishes the previous EV-limit ownership and starts a fresh NORMAL stabilizer evaluation using the desired session power and the usual verified-command path. Unresolved commands and unrelated safety blocks remain fenced. The physical charging session and its cumulative firmware energy/duration counters continue unchanged.
 - **Delayed Start**: Must be configured before plugging in the car, if desired; uses the existing DPM0 pause mechanism. It does not automatically advance the chosen start time.
 - **Desired Session Power**: Slider matching the min/max/step exposed by ESPHome. Setting this preference does not equal a written command or measured power.
 - **Target SOC**: A fixed target or an HA entity, with Stop SOC active only for enabled vehicles and subject to independent confirmations.

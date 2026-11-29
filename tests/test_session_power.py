@@ -17,6 +17,10 @@ class RCTemporaryPowerTest(unittest.IsolatedAsyncioTestCase):
         self.tmp=TemporaryDirectory()
         self.hass=rig.FakeHass(self.tmp.name)
         self.cfg=rig.setup(self.hass,cable=True,charging=True,soc="70")
+        self.cfg[C.CONF_SESSION_ENERGY] = "sensor.session_energy"
+        self.cfg[C.CONF_SESSION_DURATION] = "sensor.session_duration"
+        self.hass.states["sensor.session_energy"] = rig.FakeState("0", "kWh")
+        self.hass.states["sensor.session_duration"] = rig.FakeState("0", "min")
         self.c=rig.controller.ChargingController(
             self.hass, rig.FakeEntry(self.cfg), rig.VERSION)
         await self.c.async_load()
@@ -158,6 +162,158 @@ class RCTemporaryPowerTest(unittest.IsolatedAsyncioTestCase):
         await self.c._actuate(self.c._session_id)
         self.assertEqual(self.c.session_power_kw,4.2)
         self.assertEqual(self.command_values(),[])
+
+    def seed_limited(self):
+        now = datetime.now(timezone.utc)
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 1.4)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 1.39999997615814)
+        self.c._owned_limit = 1.4
+        self.c._power_state = P.State(
+            session_id=self.c._session_id, phase="LIMITED", cap_kw=1.4,
+            baseline_kw=4.0, kind="strong", last_change=now-timedelta(minutes=20),
+            observations=((now-timedelta(minutes=1), 2.0, .6),),
+            strong_since=now-timedelta(minutes=3), recheck_count=2,
+            spent_budget_kwh=.8)
+
+    async def resume_automatic(self):
+        self.c.real_enabled = True
+        await self.c.async_change("mode", "automatic")
+        if self.c._task is not None:
+            await self.c._task
+
+    async def test_manual_handover_restores_normal_and_keeps_firmware_archive(self):
+        self.seed_limited()
+        archive = self.c.session_history
+        archive.start()
+        self.publish("sensor.session_energy", 5.2)
+        self.publish("sensor.session_duration", 83)
+        archive._observe()
+        physical = self.c._trace_session
+        control = self.c._session_id
+        self.c._delivered_ev_kwh = 5.0
+        await self.c.async_change("mode", "manual")
+        self.assertIsNone(self.c._owned_limit)
+        self.assertEqual(self.command_values(), [])
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 2.4)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 2.4)
+        await self.resume_automatic()
+        self.assertIsNone(self.c._blocked)
+        self.assertEqual(self.command_values(), [4.0])
+        self.assertIsNone(self.c._owned_limit)
+        self.assertEqual(self.c._pending.next_state.phase, "NORMAL")
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 4.0)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 4.0)
+        self.c.real_enabled = False
+        self.c.refresh()
+        self.assertIsNone(self.c._pending)
+        self.assertEqual(self.c._owned_limit, 4.0)
+        self.assertEqual(self.c._power_state.phase, "NORMAL")
+        self.assertEqual(self.c._power_state.observations, ())
+        self.assertEqual(self.c._power_state.spent_budget_kwh, 0)
+        self.assertEqual(self.c._power_state.recheck_count, 0)
+        self.assertEqual((self.c._trace_session, self.c._session_id), (physical, control))
+        self.assertGreaterEqual(self.c._delivered_ev_kwh, 5.0)
+        self.assertEqual(archive.total, 0)
+        self.assertEqual(archive.status()["active_energy_kwh"], 5.2)
+        self.assertEqual(archive.status()["active_duration_min"], 83)
+        self.publish("sensor.session_energy", 6.7)
+        self.publish("sensor.session_duration", 105)
+        archive._observe()
+        self.publish(self.cfg[C.CONF_CHARGE_STATE], "Cable Unplugged")
+        self.publish(self.cfg[C.CONF_WALLBOX_CHARGING], "off")
+        self.publish(self.cfg[C.CONF_WALLBOX_CONNECTED], "off")
+        archive._observe()
+        self.assertEqual(archive.total, 0)
+        self.publish("sensor.session_energy", 0)
+        archive._observe()
+        self.assertEqual(archive.total, 0)
+        self.publish("sensor.session_duration", 0)
+        archive._observe()
+        self.assertEqual(archive.total, 1)
+        self.assertEqual((archive.sessions[0]["energy_kwh"],
+                          archive.sessions[0]["duration_min"]), (6.7, 105))
+        self.assertFalse(any(x[0] == "switch" for x in self.hass.services.calls))
+
+    async def test_manual_handover_matching_baseline_no_write_or_old_windows(self):
+        self.seed_limited()
+        await self.c.async_change("mode", "manual")
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 4.0)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 4.0)
+        await self.resume_automatic()
+        self.assertEqual(self.hass.services.calls, [])
+        self.assertEqual(self.c._owned_limit, 4.0)
+        state = self.c._power_state
+        self.assertEqual(state.phase, "NORMAL")
+        self.assertLessEqual(len(state.observations), 1)
+        self.assertIsNone(state.strong_since)
+        self.assertEqual(state.spent_budget_kwh, 0)
+        self.assertEqual(state.recheck_count, 0)
+
+    async def test_manual_handover_waits_for_matching_readback(self):
+        self.seed_limited()
+        await self.c.async_change("mode", "manual")
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 2.4)
+        await self.resume_automatic()
+        self.assertEqual(self.command_values(), [])
+        self.assertIsNone(self.c._owned_limit)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 2.4)
+        await self.actuate()
+        self.assertEqual(self.command_values(), [4.0])
+
+    async def test_manual_handover_clears_only_external_change_block(self):
+        self.seed_limited()
+        self.c._blocked = "external_ev_limit_change"
+        await self.c.async_change("mode", "manual")
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 4.0)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 4.0)
+        await self.resume_automatic()
+        self.assertIsNone(self.c._blocked)
+        self.assertEqual(self.c._owned_limit, 4.0)
+        await self.c.async_change("mode", "manual")
+        self.c._blocked = "vehicle_changed_without_unplug"
+        await self.resume_automatic()
+        self.assertEqual(self.c._blocked, "vehicle_changed_without_unplug")
+        self.assertEqual(self.command_values(), [])
+
+    async def test_manual_handover_preserves_pending_and_unresolved_command(self):
+        await self.c.async_set_session_power(4.2)
+        await self.actuate()
+        pending = self.c._pending
+        self.assertIsNotNone(pending)
+        await self.c.async_change("mode", "manual")
+        with self.assertRaises(ValueError):
+            await self.c.async_change("mode", "automatic")
+        self.assertEqual(self.c.mode, "manual")
+        self.assertIs(self.c._pending, pending)
+        self.c._fail_command(pending, "unconfirmed_power_no_retry")
+        saved = self.c._saved_attempt
+        await self.c.async_change("mode", "automatic")
+        self.assertEqual(self.c._saved_attempt, saved)
+        self.assertEqual(self.c._blocked, "unconfirmed_power_no_retry")
+        self.assertFalse(self.c.real_enabled)
+        self.assertEqual(self.command_values(), [4.2])
+
+    async def test_manual_ack_does_not_reacquire_ownership(self):
+        await self.c.async_set_session_power(4.2)
+        await self.actuate()
+        await self.c.async_change("mode", "manual")
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 4.2)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 4.2)
+        self.c.refresh()
+        self.assertIsNone(self.c._pending)
+        self.assertIsNone(self.c._owned_limit)
+        await self.resume_automatic()
+        self.assertEqual(self.command_values(), [4.2])
+        self.assertEqual(self.c._owned_limit, 4.2)
+        self.assertEqual(self.c.session_power_kw, 4.2)
+
+    async def test_automatic_external_change_still_blocks_without_handover(self):
+        self.seed_limited()
+        self.publish(self.cfg[C.CONF_REQUESTED_LIMIT], 2.4)
+        self.publish(self.cfg[C.CONF_CONFIRMED_LIMIT], 2.4)
+        await self.actuate()
+        self.assertEqual(self.c._blocked, "external_ev_limit_change")
+        self.assertEqual(self.command_values(), [])
 
     async def test_no_boost_fields_in_current_runtime(self):
         self.assertFalse(hasattr(C,"CONF_BOOST_KW"))

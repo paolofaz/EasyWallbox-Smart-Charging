@@ -265,6 +265,11 @@ class ChargingController:
         self._restart_power = (
             recovery if isinstance(recovery, dict) and not self._restart_review
             else None)
+        if self.mode == "manual" and not self._saved_attempt and not self._restart_review:
+            # Manual mode explicitly relinquishes automatic EV-cap ownership.
+            # A saved manual-session preference is still subject to the normal
+            # identity, age and configuration checks on reconciliation.
+            self._release_ev_policy()
         if self._saved_attempt:
             self._blocked = "previous_command_unconfirmed_no_retry"
             self.real_enabled = False
@@ -309,6 +314,26 @@ class ChargingController:
             if self.departure_override else None,
         })
 
+
+    def _release_ev_policy(self):
+        """Relinquish only EV-limit ownership and the stabilizer's evidence.
+
+        Never reset the physical session, delivery/SOC/ETA accounting,
+        firmware counter archive, Start/Stop ownership or safety fences.
+        Callers must preserve unresolved commands and restart-review fences.
+        """
+        self._owned_limit = None
+        self._power_state = None
+        self._last_policy_reason = None
+        self._gate_key = None
+        if self._restart_power is not None:
+            # Keep the original preference provenance and timestamp, but not
+            # a cap the user was explicitly allowed to change in Manual.
+            self._restart_power = {
+                **self._restart_power, "confirmed_kw": None, "phase": None,
+                "cap_kw": None, "baseline_kw": None, "kind": None,
+                "last_change": None,
+            }
 
     def _saved_power_snapshot(self):
         """Save preference plus ACK-confirmed cap, not an action lease."""
@@ -917,6 +942,10 @@ class ChargingController:
             return
         self.last_ack = now.isoformat(timespec="seconds")
         self._pending = self._saved_attempt = None
+        if is_power and self.mode == "manual" and not self._restart_review:
+            # An already dispatched command still needs its ACK, even after
+            # the user takes over. Its cap must not become automatic ownership.
+            self._release_ev_policy()
         self._schedule_save()
         self._record("confirmed", "post_request_readback", operation=p.operation,
                      kind=p.kind,
@@ -2717,11 +2746,33 @@ class ChargingController:
     async def async_change(self, field, value):
         previous_mode = self.mode
         if field == "mode" and value in ("automatic", "manual"):
-            self.mode = value
-            # Manual overrides automatic action for the ENTIRE session.
-            # A confirmed unplug ends this session and returns the mode to AUTO.
             if value == "manual":
+                # Relinquish immediately: an in-flight command must still be
+                # reconciled, but no new automatic command may be dispatched.
+                self.mode = value
+                if (previous_mode != "manual" and self._pending is None
+                        and self._saved_attempt is None and not self._restart_review):
+                    self._release_ev_policy()
                 self.reason = "manual_session_no_wallbox_commands"
+            elif previous_mode == "manual":
+                # Serialize the handover against an old actuator callback.
+                # Do not let a quick mode toggle authorize an unresolved write.
+                async with self._lock:
+                    if self._pending is not None:
+                        raise ValueError("Attendere la conferma del comando in corso")
+                    if self._saved_attempt is None and not self._restart_review:
+                        self._release_ev_policy()
+                        # A user-authorized manual EV-limit change is not an
+                        # unexpected external change during automatic ownership.
+                        if self._blocked == "external_ev_limit_change":
+                            self._blocked = None
+                        self._record("reconciliation", "manual_to_auto_reset_ev_policy",
+                                     desired_kw=self.session_power_kw)
+                    self.mode = value
+                # The existing actuator initializes NORMAL and verifies or
+                # writes the desired session cap through its ordinary gates.
+            else:
+                self.mode = value
         elif field == "real":
             if not value:
                 self.real_enabled = False
