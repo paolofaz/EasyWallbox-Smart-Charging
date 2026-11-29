@@ -112,6 +112,32 @@ class RCRules(unittest.TestCase):
         self.assertEqual((decisions[-1].action, decisions[-1].target_kw),
                          ("set_limit",4.0))
 
+    def test_float32_minimum_readback_restores_after_quiet(self):
+        out = run_many([{"minute": i, "house": 3.0} for i in range(3)])
+        st, d = out[-1][1:]
+        self.assertEqual((st.phase, d.target_kw), ("LIMITED", 1.4))
+        for minute in range(3, 18):
+            st, d = policy.evaluate(sample(
+                minute, house=.08, current=1.39999997615814), st)
+            self.assertNotEqual(d.reason, "invalid_session_or_source")
+            self.assertEqual(d.action, "none")
+        st, d = policy.evaluate(sample(
+            18, house=.08, current=1.39999997615814), st)
+        self.assertEqual((d.action, d.target_kw, st.phase),
+                         ("set_limit", 4.0, "NORMAL"))
+        self.assertEqual(d.reason, "fifteen_minutes_headroom")
+
+    def test_real_below_minimum_readback_remains_invalid(self):
+        out = run_many([{"minute": i, "house": 3.0} for i in range(3)])
+        st = out[-1][1]
+        for current in (1.399, 1.3, 0.0, None, float("nan")):
+            with self.subTest(current=current):
+                new_state, d = policy.evaluate(sample(
+                    3, house=.08, current=current), st)
+                self.assertEqual(d.reason, "invalid_session_or_source")
+                self.assertEqual(d.action, "none")
+                self.assertEqual(new_state, st)
+
     def test_short_quiet_after_strong_does_not_restore(self):
         out=run_many([{"minute":i,"house":1.2} for i in range(3)])
         st=out[-1][1]

@@ -106,3 +106,11 @@ Il commit di release avvia nuovamente 276 test automatici (Python 3.12/3.13), Ha
 - Quality gate per 1.0.0: suite Python 3.12/3.13, Hassfest, HACS e HA Core 2026.11.1. Il job di pubblicazione stabile parte solo dal commit di release dopo tutti i controlli. Non dichiarare collaudato ciò che è stato soltanto simulato.
 
 - Verifica completa del commit ee2c9c57880e79d0c6af435a4f242f17cb8b3573: Ran 277 tests in 4.558s; Python 3.12 e 3.13, HA Core, Hassfest e HACS superati. Il commit di pubblicazione ripete tutti i controlli prima di creare v1.0.0 come release stabile. Nessun flash o test su wallbox reale effettuato da questa sessione.
+
+## 29/11/2026 — 1.0.2: precisione numerica del limite EV confermato
+
+- Evidenza dal diario della ricarica reale: alle 18:59:34 il comando 1,4 kW viene confermato con valore ESPHome float32 1.39999997615814. La guardia stretta `current_kw >= MIN_KW` respinge le osservazioni successive come `invalid_session_or_source`, mantenendo LIMITED.
+- Correzione circoscritta al confronto del limite EV confermato: tolleranza di 1e-6 kW (0,001 W). Il minimo nominale, tutti i timer e tutte le soglie della policy restano invariati. Nessuna modifica firmware, ETA, margine, archivio o comandi.
+- I confronti del planner sui valori di potenza misurata e quelli sui limiti configurati restano invariati: non equiparare una misura realmente inferiore al minimo a un setpoint nominale.
+- Aggiunti test di regressione: readback reale a 1,4 kW, permanenza in LIMITED prima dei 15 minuti osservati, ritorno a NORMAL e rifiuto di valori effettivamente inferiori, mancanti o non finiti.
+- Pubblicazione subordinata al quality gate esistente. Nuova prova fisica ancora da eseguire; nessun esito CI anticipato.

@@ -12,6 +12,8 @@ from math import floor, isfinite
 
 BASE_KW = 4.0
 MIN_KW = 1.4
+# ESPHome float32 readback may represent 1.4 kW slightly below the setpoint.
+READBACK_EPSILON_KW = 1e-6
 STEP_KW = 0.2
 DPM_HEADROOM_KW = 0.2
 QUIET_MINUTES = 15
@@ -168,7 +170,7 @@ def evaluate(o: Observation, previous: State | None = None):
                 baseline_kw=o.max_kw))
     if not (o.auto and o.connected and o.charging and o.trusted and
             valid(o.house_kw) and valid(o.dpm_kw) and o.dpm_kw >= 1.4 and
-            valid(o.current_kw) and o.current_kw >= MIN_KW and
+            valid(o.current_kw) and o.current_kw >= MIN_KW-READBACK_EPSILON_KW and
             valid(o.max_kw) and o.max_kw >= MIN_KW and
             isinstance(o.at, datetime) and o.at.tzinfo is not None and
             isinstance(o.house_at, datetime) and o.house_at.tzinfo is not None and
