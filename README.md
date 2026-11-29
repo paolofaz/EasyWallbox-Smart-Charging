@@ -6,9 +6,18 @@
 
 This integration handles charging scheduling and *slow* EV current limit stabilization through the entities provided by the EasyWallbox ESPHome firmware. It does **not** replace the **wallbox's built-in DPM (Dynamic Power Management)**, which must remain active and continues to handle electrical spikes and safety protections.
 
-## Maintenance update (v1.0.1)
+## What's New in v1.0.4
 
-Diagnostic decision logs retain 90 calendar days; the charging history is unaffected. Runtime labels and imports have been cleaned up without changing the charging policy.
+- **v1.0.4 — Vehicle handover after Stop SOC:** A verified physical unplug retires the previous vehicle's SOC-stop ownership without requiring duplicate identical HA state reports. Standby restoration remains subject to the existing electrical interlocks. A stale Stop SOC from an earlier release can be reconciled during an already verified active charge using matching firmware archive evidence.
+- **v1.0.3 — Manual-to-Automatic handover:** Returning to Automatic during charging starts a fresh stabilizer evaluation without resetting the physical charging session or its cumulative counters.
+- **v1.0.2 — Minimum EV limit precision:** Accepts the tiny float32 rounding error in ESPHome's confirmed 1.4 kW setpoint (tolerance: 0.000001 kW). The nominal minimum and charging policy thresholds are unchanged.
+- **v1.0.1 — Maintenance:** Diagnostic decision logs retain 90 calendar days; the charging history is unaffected. Runtime labels and imports were cleaned up.
+
+No firmware update or configuration migration is required when upgrading from a working v1.0.x setup with the cumulative-counter firmware already installed.
+
+### Validation Status
+
+The v1.0.4 release passed the Python 3.12/3.13 tests, Home Assistant runtime checks, Hassfest and HACS validation. An initial real-world test confirmed recovery of a stale Stop SOC during an ongoing charge, without disconnecting the vehicle or issuing another Start-Stop command; NORMAL monitoring and automatic vehicle-data refresh resumed. The ordinary unplug-and-standby restoration sequence after a new Stop SOC, long-session counter continuity and ETA accuracy still require further field validation.
 
 ## Architecture
 
@@ -31,7 +40,7 @@ Open *Settings → Devices & services → Add integration → EasyWallbox Smart 
 
 ### Required Entities
 
-Select the seven mandatory entities belonging to the **same** ESPHome wallbox: Connection BLE, Car Connected, Charging, Start-Stop, Charge power, Power set, and **Charge Enabled**. A numeric DPM reading is **not** required. Specify the **Contracted power limit** (e.g., 4.4 kW) purely as a mathematical reference, the default EV power, the Shelly sources for household consumption **excluding the EV**, and the separate EV Shelly sensor. The actual hardware DPM can be configured separately in the firmware (e.g., 4.6 kW): this custom integration neither changes nor resets it. Any Start-Stop action triggered by Smart Charging simply pauses charging to 0 A or restores the last positive value managed by ESPHome. Optional sources are available for Charge State, Session Energy, Session Duration, and a physical power relay.
+Select the seven mandatory entities belonging to the **same** ESPHome wallbox: Connection BLE, Car Connected, Charging, Start-Stop, Charge power, Power set, and **Charge Enabled**. A numeric DPM reading is **not** required. Specify the **Contracted power limit** (e.g., 4.4 kW) purely as a mathematical reference, the default EV power, the Shelly sources for household consumption **excluding the EV**, and the separate EV Shelly sensor. The actual hardware DPM can be configured separately in the firmware (e.g., 4.6 kW): this custom integration neither changes nor resets it. Any Start-Stop action triggered by Smart Charging simply pauses charging to 0 A or restores the last positive value managed by ESPHome. Optional sources are available for Charge State, Telemetry Fresh, Session Energy, Session Duration, and a physical power relay. Mapping **Charge State** and **Telemetry Fresh** is recommended for physical-state verification; both cumulative counters are required for charging history.
 
 Configure one or more vehicle profiles with cable sensor, SOC, battery capacity, AC charging efficiency, weekday/weekend schedules, and target SOC (from an entity or fixed value). You can optionally select a vehicle data refresh button and enable Stop SOC managed by this integration. Reference setup vehicles: Fiat 500e and Kia EV3.
 
@@ -47,6 +56,16 @@ Before installing, disable any existing automations or scripts that control the 
 - **Desired Session Power**: Slider matching the min/max/step exposed by ESPHome. Setting this preference does not equal a written command or measured power.
 - **Target SOC**: A fixed target or an HA entity, with Stop SOC active only for enabled vehicles and subject to independent confirmations. After a Stop SOC, a continuous 69-second verified physical unplug retires the old vehicle's stop ownership; identical Charge State reports need not produce separate HA events. Standby ON still requires verified empty-station conditions and independent confirmation. An interrupted or unverified unplug never authorizes a restart.
 - **HA and BLE Restarts**: Verifies session evidence and the previously confirmed limit without blindly repeating commands. If it cannot safely reconcile a `LIMITED` state or an override, it blocks new commands. Normal unlocking occurs after a confirmed physical disconnection; there is no dedicated UI switch to force-unlock it.
+
+### Stop SOC and the Next Vehicle
+
+After a verified SOC stop, the controller retains the stop while the vehicle is connected. A continuous 69-second physical unplug, with valid BLE and AD state evidence, retires the previous SOC stop. Loss of validity or interrupted continuity resets the unplug proof. Standby ON is permitted only with the station verified empty, Charging OFF, fresh EV-meter power below 30 W, and Start-Stop and Charge Enabled both OFF, subject to the existing safety gates and independent readback confirmation. The next vehicle starts a new control session; the normal path does not depend on history being configured.
+
+For recovery from a stale stop left by an earlier release, v1.0.4 can retire the old logical stop during an **already verified active charge** when a matching archived physical disconnection and counter reset occurred after that stop and before the new cable connection. This requires a changed cable marker, consistent live data, and Start-Stop and Charge Enabled already ON. No Start-Stop command is issued by this reconciliation. Without sufficient evidence, the integration keeps the stop fence and displays a diagnostic warning rather than reporting a completed charge while charging is verified. Unresolved commands and unrelated safety fences are preserved.
+
+### Vehicle Identification
+
+When charging is verified and Automatic management is eligible, configured vehicle refresh buttons are requested after 15 seconds. If no vehicle has been identified, further attempts may occur at one-minute intervals through minute four, within the original five-minute identification window. Once identified, only the initial refresh for that vehicle is needed; sending a request is not proof of fresh vehicle data. Vehicle identification does not depend on changing the firmware counters or closing an archive row.
 
 The supervisor does not chase power spikes second-by-second. A `LIMITED` state can return to `NORMAL` after 15 *observed* minutes of nominal headroom, or in case of urgency when actual power headroom is available. The quiet-state condition is currently `contractual power - home - baseline ≥ −0.02 kW`; this is **subject to validation against real-world data** and should not be preemptively altered.
 
