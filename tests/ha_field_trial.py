@@ -276,7 +276,7 @@ async def exercise(hass, root):
     assert c._unplug_since is not None
     from datetime import datetime, timedelta, timezone
     c._unplug_since = datetime.now(timezone.utc)-timedelta(seconds=111)
-    publish(cfg["charge_state"], "Cable Unplugged")  # New AD report
+    # No additional identical Charge State report is required.
     c.refresh()
     await wait_for(lambda: c.status=="Scollegata" and
                    c._soc_stop_latch is None and c._pending is None and

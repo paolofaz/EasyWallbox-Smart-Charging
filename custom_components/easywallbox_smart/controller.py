@@ -150,8 +150,9 @@ class ChargingController:
         self._last_cable = None
         self._unplug_since = None
         self._unplug_report_marker = None
+        self._unplug_continuity = None
         self._unplug_reports = 0
-        self._unplug_interruption = False  # Positive state-3 awaiting second AD and 69s
+        self._unplug_interruption = False  # Positive state-3 awaiting continuous 69s
         self._unplug_restore_pending = False  # Observed connected -> physically unplugged
         self._unplug_restore_since = None  # ON permitted only after 69s still unplugged
         # Optional, observed Shelly supply cycle. Never persisted/recovered from
@@ -706,6 +707,7 @@ class ChargingController:
                          observed_seconds=max(0, round((now-self._unplug_since).total_seconds())),
                          observed_ad_reports=self._unplug_reports)
         self._unplug_since = self._unplug_report_marker = None
+        self._unplug_continuity = None
         self._unplug_reports = 0
 
     def _wallbox_cable(self, now):
@@ -716,9 +718,9 @@ class ChargingController:
             return None
         cable = self._wallbox_flag(CONF_WALLBOX_CONNECTED)
         if cable is not False:
+            self._unplug_restore_since = None
             if cable is True:
                 self._unplug_restore_pending = False
-                self._unplug_restore_since = None
             self._reset_unplug_evidence(now,
                                         "cable_replugged" if cable is True
                                         else "cable_not_confirmed")
@@ -726,10 +728,12 @@ class ChargingController:
         if self._last_cable is True:
             self._unplug_restore_pending = True
         if self._charge_state(now) != "Cable Unplugged":
+            self._unplug_restore_since = None
             self._reset_unplug_evidence(now, "charge_state_not_unplugged")
             return None
-        # 69s and two independent AD observations are for cable removal,
-        # not for the Shelly power-on path.
+        # ESPHome invalidates Charge State and Car Connected on AD timeout
+        # or BLE loss. Identical valid reports need not reach HA as events.
+        # Keep the continuous 69s state-3 hold, not a second HA report gate.
         stop_uncertain = (self._soc_stop_latch is not None or self._soc_stop_done or
                           (isinstance(self._saved_attempt, dict) and
                            self._saved_attempt.get("kind") == "soc_stop") or
@@ -737,16 +741,20 @@ class ChargingController:
         if stop_uncertain:
             state = self._raw(self.cfg.get(CONF_CHARGE_STATE))
             marker = self._age(state)
+            continuity = (self._continuity_marker(CONF_WALLBOX_CONNECTED),
+                          self._continuity_marker(CONF_CHARGE_STATE))
+            if self._unplug_since is not None and continuity != self._unplug_continuity:
+                self._reset_unplug_evidence(now, "unplug_state_changed")
             if self._unplug_since is None:
                 self._unplug_since = now
+                self._unplug_continuity = continuity
                 self._unplug_report_marker = marker
                 self._unplug_reports = 1
             elif marker > self._unplug_report_marker:
-                # Require an additional AD report, not repeated timer callbacks.
+                # Useful for diagnostics, never invent a second report.
                 self._unplug_report_marker = marker
                 self._unplug_reports += 1
-            if (now-self._unplug_since < timedelta(seconds=69) or
-                    self._unplug_reports < 2):
+            if now-self._unplug_since < timedelta(seconds=69):
                 return None
         return False
 
@@ -1669,6 +1677,9 @@ class ChargingController:
         if self._blocked:
             self.notice = "Controllo sospeso: " + self._blocked
             return
+        if self._soc_stop_done and self.charging_verified is True:
+            self.notice = "Controllo sospeso: Stop SOC precedente da riconciliare"
+            return
         if self._restart_power is not None:
             self.notice = ("Riconciliazione dopo riavvio in attesa: "
                            "potenza sessione non modificabile finché "
@@ -1888,7 +1899,8 @@ class ChargingController:
             self._ble_since = getattr(link, "last_changed", None) or self._age(link)
             # BLE reconnection never changes Start-Stop automatically.
         self._online = online
-        cable = self._wallbox_cable(now) if online else None
+        # Also invalidate unplug evidence immediately on BLE loss.
+        cable = self._wallbox_cable(now)
         if (self._unplug_restore_pending and cable is False
                 and self.mode == "manual"):
             self.mode = "automatic"
@@ -1947,6 +1959,7 @@ class ChargingController:
             self._record("reconciliation", "soc_stop_identity_from_unchanged_wallbox_cable")
         snapshot = self._snapshot(now)
         self._status_acks(now, cable)
+        self._reconcile_archived_soc_stop(now, snapshot)
         # A brief BLE dropout must not terminate a charge. Re-arm the
         # stabilizer only if the same vehicle, DPM and independently reported
         # EV limit prove the same live session; otherwise remain blocked.
@@ -2007,8 +2020,12 @@ class ChargingController:
             elif self._pending:
                 self.status, self.reason = "In attesa conferma", "awaiting_" + self._pending.kind
             elif self._soc_stop_done:
-                self.status = "Carica terminata — limite SOC raggiunto"
-                self.reason = "soc_target_stop_verified"
+                if snapshot["charging"] is True:
+                    self.status = "In carica — verifica Stop SOC precedente"
+                    self.reason = "soc_stop_latch_active_during_charge"
+                else:
+                    self.status = "Carica terminata — limite SOC raggiunto"
+                    self.reason = "soc_target_stop_verified"
             elif (self._refresh_error and snapshot["charging"] is not True):
                 self.status, self.reason = "In attesa dati auto", self._refresh_error
             elif (self._soc_stop_refresh_at and snapshot["charging"] is True and
@@ -2085,6 +2102,68 @@ class ChargingController:
                 self._task = self.entry.async_create_background_task(
                     self.hass, self._actuate(self._session_id), "EasyWallbox evaluate")
 
+    def _retire_soc_stop(self):
+        """End only the previous vehicle's logical SOC-stop ownership."""
+        self._soc_stop_latch = None
+        self._soc_stop_done = False
+        self._soc_resume_request = None
+        self._soc_stop_refresh_at = self._soc_stop_baseline = None
+
+    def _reconcile_archived_soc_stop(self, now, snapshot):
+        """Recover a legacy stale latch using a closed firmware session.
+
+        This is read-only reconciliation of an ALREADY charging station,
+        never authorization to start a plugged vehicle. Do not clear any
+        pending or unresolved operation, unrelated block, or restart fence.
+        """
+        if (self._pending is not None or self._saved_attempt is not None
+                or self._blocked or self._restart_review
+                or snapshot["cable"] is not True or snapshot["charging"] is not True
+                or not snapshot["trusted"] or not snapshot["dpm_normal"]
+                or self._reported_binary(self.cfg[CONF_START_STOP]) is not True):
+            return
+        latch = self._soc_stop_latch
+        if latch is None:
+            if self._standby_restore_due and not self._soc_stop_done:
+                # A verified unplug was processed but the station was
+                # subsequently enabled by the user. No ON command is needed.
+                self._standby_restore_due = False
+                self._schedule_save()
+            return
+        if not isinstance(latch, dict) or not self.session_history.enabled:
+            return
+        old_vehicle = next((v for v in self.cfg[CONF_VEHICLES]
+                            if v[CONF_CABLE] == latch.get("vehicle")), None)
+        marker = self._continuity_marker(CONF_WALLBOX_CONNECTED)
+        if (old_vehicle is None or not marker or not latch.get("cable_marker")
+                or marker == latch["cable_marker"]):
+            return
+        try:
+            stopped = datetime.fromisoformat(latch["confirmed_at"])
+            connected = datetime.fromisoformat(marker)
+            if stopped.utcoffset() is None or connected.utcoffset() is None:
+                return
+        except (KeyError, TypeError, ValueError):
+            return
+        for row in reversed(self.session_history.sessions):
+            if (row.get("completion") != "physical_cable_unplug"
+                    or row.get("vehicle") != old_vehicle[CONF_NAME]):
+                continue
+            try:
+                unplugged = datetime.fromisoformat(row["completed_at"])
+                reset = datetime.fromisoformat(row["detected_reset_at"])
+                if not stopped <= unplugged <= reset <= connected <= now:
+                    continue
+            except (KeyError, TypeError, ValueError):
+                continue
+            self._retire_soc_stop()
+            self._standby_restore_due = False
+            self._record("reconciliation", "previous_soc_stop_retired_from_firmware_archive",
+                         previous_unplug_at=unplugged.isoformat(),
+                         previous_reset_at=reset.isoformat())
+            self._schedule_save()
+            return
+
     def _reconcile_terminal_soc_stop(self, now):
         """Clear only an already issued SOC stop after verified physical unplug.
 
@@ -2125,7 +2204,23 @@ class ChargingController:
         self._facts = {"ble": online, "cable": cable}
         self._status_acks(now, cable)
         if cable is False:
+            # The SOC path has already waited 69s before returning False.
+            # Do not impose another 69s delay, or keep the old vehicle's
+            # SOC latch until an electrical ON is acknowledged.
+            verified_soc_unplug = (
+                self._unplug_since is not None
+                and now-self._unplug_since >= timedelta(seconds=69))
             self._reconcile_terminal_soc_stop(now)
+            if verified_soc_unplug:
+                self._unplug_restore_pending = False
+                self._unplug_restore_since = None
+                if (self._pending is None and self._saved_attempt is None
+                        and (self._soc_stop_latch is not None or self._soc_stop_done)):
+                    self._retire_soc_stop()
+                    self._standby_restore_due = True
+                    self._record("reconciliation", "soc_stop_retired_on_verified_unplug",
+                                 observed_ad_reports=self._unplug_reports)
+                    self._schedule_save()
             if self._unplug_restore_pending:
                 self._unplug_restore_pending = False
                 self._unplug_restore_since = now
@@ -2207,7 +2302,7 @@ class ChargingController:
         else:
             if self._trace_session and self._last_cable is True:
                 if online and self._unplug_since is not None:
-                    # State 3 was observed, but 69s / two AD reports are
+                    # State 3 was observed, but the 69s hold is
                     # intentionally pending. Do not misclassify this as a
                     # BLE outage and disable the owned SOC-stop recovery.
                     self._unplug_interruption = True
@@ -2962,17 +3057,16 @@ class ChargingController:
     def _subscriptions(self, online, connected):
         if online and self._cable_unsub is None:
             self._cable_unsub = async_track_state_change_event(
-                self.hass, [self.cfg[CONF_WALLBOX_CONNECTED]] +
-                ([self.cfg[CONF_CHARGE_STATE]] if self.cfg.get(CONF_CHARGE_STATE) else []),
-                self._on_event)
+                self.hass, [self.cfg[k] for k in (
+                    CONF_WALLBOX_CONNECTED, CONF_CHARGE_STATE, CONF_TELEMETRY_FRESH)
+                    if self.cfg.get(k)], self._on_event)
         elif not online and self._cable_unsub:
             self._cable_unsub()
             self._cable_unsub = None
         if connected and self._connected_unsub is None:
             ids = {self.cfg[k] for k in (*WALLBOX_ENTITIES, CONF_EV_POWER)
-                   if k not in (CONF_WALLBOX_CONNECTED, CONF_BLE_CONNECTED)}
-            if self.cfg.get(CONF_CHARGE_STATE):
-                ids.add(self.cfg[CONF_CHARGE_STATE])
+                   if k not in (CONF_WALLBOX_CONNECTED, CONF_BLE_CONNECTED,
+                                CONF_CHARGE_STATE, CONF_TELEMETRY_FRESH)}
             for car in self.cfg[CONF_VEHICLES]:
                 ids.update(car[k] for k in (CONF_CABLE, CONF_SOC, CONF_TARGET_ENTITY,
                                             CONF_VEHICLE_LAST_UPDATE) if car.get(k))

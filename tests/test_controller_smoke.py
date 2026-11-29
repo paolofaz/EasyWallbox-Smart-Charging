@@ -1064,10 +1064,12 @@ class RCAdapterSmoke(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.c._wallbox_cable(datetime.now(timezone.utc)))
         await self.settle()
         self.assertFalse(any(x[:2]==("switch","turn_on") for x in self.hass.services.calls))
-        # Simulate 69 seconds of uninterrupted, fresh state-3 reports.
+        # Identical AD state text is not necessarily re-reported by HA.
+        self.assertEqual(self.c._unplug_reports, 1)
         self.c._unplug_since = datetime.now(timezone.utc)-timedelta(seconds=70)
-        self.hass.states["sensor.wallbox_charge_state"].publish("Cable Unplugged")
         self.c.refresh()
+        self.assertIsNone(self.c._soc_stop_latch)
+        self.assertIsNone(self.c._trace_session)
         await self.settle()
         self.assertEqual([x[:2] for x in self.hass.services.calls],
                          [("switch","turn_on")])
