@@ -32,15 +32,18 @@ No additional Docker containers, external scripts, solar/PV logic, dynamic tarif
 
 ## Installation and Updating
 
-Requires **Home Assistant 2026.11.0 or later** (quality gate on **2026.11.1**) and an already working EasyWallbox ESPHome setup. Install via HACS/Marketplace as a custom repository from this repo, or copy `custom_components/easywallbox_smart` into `config/custom_components/` and restart HA.
+Requires **Home Assistant 2026.11.0 or later** (quality gate on **2026.11.1**) and an already working EasyWallbox ESPHome setup.
 
-Open *Settings → Devices & services → Add integration → EasyWallbox Smart Charging* and complete the UI config flow. For existing installations, use **Configure** (Options).
+- **Marketplace:** Open **Settings → Marketplace**, select **Add from link**, and enter `https://github.com/paolofaz/EasyWallbox-Smart-Charging`. If prompted, connect GitHub to add the custom repository. Open **EasyWallbox Smart Charging**, select **Install**, and follow the setup flow. See [Home Assistant’s custom repository instructions](https://www.home-assistant.io/blog/2026/11/04/release-202611/#custom-repositories).
+- **Manual:** Copy `custom_components/easywallbox_smart` into `config/custom_components/` and restart Home Assistant. Then open **Settings → Devices & services → Add integration → EasyWallbox Smart Charging** and complete setup.
+
+For existing installations, use **Configure** (Options).
 
 **Installation and upgrade from earlier versions:** First, update ESPHome to the version featuring cumulative counters and the 60 s / 5 min fallback ([reference firmware](https://github.com/paolofaz/Easywallbox---Esphome/blob/main/wallbox.yaml)).
 
 ### Required Entities
 
-Select the seven mandatory entities belonging to the **same** ESPHome wallbox: Connection BLE, Car Connected, Charging, Start-Stop, Charge power, Power set, and **Charge Enabled**. A numeric DPM reading is **not** required. Specify the **Contracted power limit** (e.g., 4.4 kW) purely as a mathematical reference, the default EV power, the Shelly sources for household consumption **excluding the EV**, and the separate EV Shelly sensor. The actual hardware DPM can be configured separately in the firmware (e.g., 4.6 kW): this custom integration neither changes nor resets it. Any Start-Stop action triggered by Smart Charging simply pauses charging to 0 A or restores the last positive value managed by ESPHome. Optional sources are available for Charge State, Telemetry Fresh, Session Energy, Session Duration, and a physical power relay. Mapping **Charge State** and **Telemetry Fresh** is recommended for physical-state verification; both cumulative counters are required for charging history.
+Select the seven mandatory entities belonging to the **same** ESPHome wallbox: **Connection** (BLE connectivity), **Car Connected**, **Charging**, **Start-Stop**, **Charge power** (the number/slider, not the **Charging Power** sensor), **Power set**, and **Charge Enabled**. A numeric DPM reading is **not** required. Specify the **Contracted power limit** (e.g., 4.4 kW) purely as a mathematical reference, the default EV power, the Shelly sources for household consumption **excluding the EV**, and the separate EV Shelly sensor. The actual hardware DPM can be configured separately in the firmware (e.g., 4.6 kW): this custom integration neither changes nor resets it. Any Start-Stop action triggered by Smart Charging simply pauses charging to 0 A or restores the last positive value managed by ESPHome. Optional sources are available for Charge State, Telemetry Fresh, Session Energy, Session Duration, and a physical power relay. Mapping **Charge State** and **Telemetry Fresh** is recommended for physical-state verification; both cumulative counters are required for charging history.
 
 Configure one or more vehicle profiles with cable sensor, SOC, battery capacity, AC charging efficiency, weekday/weekend schedules, and target SOC (from an entity or fixed value). You can optionally select a vehicle data refresh button and enable Stop SOC managed by this integration. Reference setup vehicles: Fiat 500e and Kia EV3.
 
