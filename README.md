@@ -6,6 +6,15 @@
 
 This integration handles charging scheduling and *slow* EV current limit stabilization through the entities provided by the EasyWallbox ESPHome firmware. It does **not** replace the **wallbox's built-in DPM (Dynamic Power Management)**, which must remain active and continues to handle electrical spikes and safety protections.
 
+## Development preview (unreleased)
+
+The development branch still uses the 1.0.4 manifest. The following changes are pending field validation.
+
+- After a telemetry interruption, an active charge can regain automatic control only when Charge Enabled is ON, the mode is Automatic, no explicit pause or outstanding command exists, and the vehicle, measured charging and confirmed EV limit pass the existing checks.
+- After an acknowledged SOC stop, the controller can display `Pausa confermata dopo stop SOC` when the same vehicle is identified, the limit matches, the wallbox reports `Pause`, the Charging flag and both Start-Stop and Charge Enabled are OFF, and fresh EV power is below 30 W. Cable continuity remains unverified. Control stays suspended and the stored stop remains in place. Recovery of telemetry alone never starts charging.
+
+**Known planning limitation.** After a DPM interruption, a gap longer than three minutes in the 20-minute household sample window can temporarily leave the departure margin unavailable. In 1.0.4 the controller can still apply a discretionary power limit during that interval, even for an identified vehicle with a scheduled departure. A missing margin gives no assurance that the deadline can be met. This behavior is under review.
+
 ## What's New in v1.0.4
 
 - **v1.0.4 — Vehicle handover after Stop SOC:** A verified physical unplug retires the previous vehicle's SOC-stop ownership without requiring duplicate identical HA state reports. Standby restoration remains subject to the existing electrical interlocks. A stale Stop SOC from an earlier release can be reconciled during an already verified active charge using matching firmware archive evidence.
@@ -17,7 +26,7 @@ No firmware update or configuration migration is required when upgrading from a 
 
 ### Validation Status
 
-The v1.0.4 release passed the Python 3.12/3.13 tests, Home Assistant runtime checks, Hassfest and HACS validation. An initial real-world test confirmed recovery of a stale Stop SOC during an ongoing charge, without disconnecting the vehicle or issuing another Start-Stop command; NORMAL monitoring and automatic vehicle-data refresh resumed. The ordinary unplug-and-standby restoration sequence after a new Stop SOC, long-session counter continuity and ETA accuracy still require further field validation.
+The v1.0.4 release passed the Python 3.12/3.13 tests, Home Assistant runtime checks, Hassfest and HACS validation. An initial real-world test confirmed recovery of a stale Stop SOC during an ongoing charge, without disconnecting the vehicle or issuing another Start-Stop command; NORMAL monitoring and automatic vehicle-data refresh resumed. Subsequent Fiat field sessions confirmed the 90% SOC stop, verified unplug, history save and standby restoration. A later telemetry interruption occurred after charging had stopped. Long-session counter continuity and ETA accuracy remain under observation.
 
 ## Architecture
 
