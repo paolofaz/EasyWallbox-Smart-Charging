@@ -184,3 +184,11 @@ Tre letture puntuali con carichi domestici bassi. Tutte le potenze in W salvo im
 A 4 kW il dato AD era 3863 W e il dettaglio Sonoff indicava 225 V, 16,85 A e 3720 W. La schermata riepilogativa riportava 3860 e 3715 W. L'app Kia mostrava 3,7 kW. Letture non sincronizzate e risoluzioni diverse. Il confronto non separa perdite di linea, tolleranze e variazioni di carico.
 
 La potenza wallbox sommata ai due Shelly approssima il contatore entro 14 W nei tre campioni. Da verificare con tensioni e carichi diversi. Nessuna garanzia di un tetto istantaneo, di precisione sui kWh cumulativi o di equivalenza tra potenza AC e potenza in batteria. Restano invariati firmware, DPM, storico e sensori usati dal controller.
+
+## 19 dicembre 2026 — Rilascio stabile v1.0.5
+
+- Pubblicazione autorizzata su main. Aggiornati manifest, README, changelog e note di rilascio. Il controller e i test sono quelli del ramo sviluppo-test a 4921532.
+- Ripristino automatico dopo perdita di telemetria subordinato alle conferme elettriche e alla modalità. La pausa verificata dopo Stop SOC conserva il blocco se manca la prova di continuità del cavo.
+- Per auto identificata o partenza impostata, nessuna nuova riduzione discrezionale con margine sconosciuto o ≤ 45 minuti. Verifica ripetuta prima del comando. Ospiti senza orario invariati.
+- Le prove di sviluppo sono documentate sopra. Il workflow su main ripete i test Python 3.12/3.13, Core 2026.11.1, Hassfest e HACS prima della pubblicazione. Da verificare sul campo il recupero della telemetria e il comportamento dopo sospensione DPM.
+- Firmware, misure energetiche e configurazione invariati. In caso di regressione ripristinare v1.0.4 e riavviare Home Assistant.

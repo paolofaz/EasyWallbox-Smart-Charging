@@ -6,16 +6,14 @@
 
 This integration handles charging scheduling and *slow* EV current limit stabilization through the entities provided by the EasyWallbox ESPHome firmware. It does **not** replace the **wallbox's built-in DPM (Dynamic Power Management)**, which must remain active and continues to handle electrical spikes and safety protections.
 
-## Development preview (unreleased)
-
-The development branch still uses the 1.0.4 manifest. The following changes are pending field validation.
+## What's New in v1.0.5
 
 - After a telemetry interruption, an active charge can regain automatic control only when Charge Enabled is ON, the mode is Automatic, no explicit pause or outstanding command exists, and the vehicle, measured charging and confirmed EV limit pass the existing checks.
 - After an acknowledged SOC stop, the controller can display `Pausa confermata dopo stop SOC` when the same vehicle is identified, the limit matches, the wallbox reports `Pause`, the Charging flag and both Start-Stop and Charge Enabled are OFF, and fresh EV power is below 30 W. Cable continuity remains unverified. Control stays suspended and the stored stop remains in place. Recovery of telemetry alone never starts charging.
 
 **Departure margin after an interruption.** A gap longer than three minutes in the 20-minute household sample window can temporarily leave the departure margin unavailable. For an identified vehicle or a session with a departure time, the controller now assigns zero discretionary energy during this interval. It skips new reductions and can restore an existing controller-owned limit to the desired session power when extra charging power is available. If the DPM is already limiting delivery, the controller avoids an unnecessary write. Reductions become eligible again when the measured margin exceeds the 45-minute guard and the usual load and budget checks pass. An unidentified guest without a schedule retains the previous behavior. The hardware DPM remains active throughout.
 
-## What's New in v1.0.4
+### Earlier releases
 
 - **v1.0.4 — Vehicle handover after Stop SOC:** A verified physical unplug retires the previous vehicle's SOC-stop ownership without requiring duplicate identical HA state reports. Standby restoration remains subject to the existing electrical interlocks. A stale Stop SOC from an earlier release can be reconciled during an already verified active charge using matching firmware archive evidence.
 - **v1.0.3 — Manual-to-Automatic handover:** Returning to Automatic during charging starts a fresh stabilizer evaluation without resetting the physical charging session or its cumulative counters.
@@ -25,6 +23,8 @@ The development branch still uses the 1.0.4 manifest. The following changes are 
 No firmware update or configuration migration is required when upgrading from a working v1.0.x setup with the cumulative-counter firmware already installed.
 
 ### Validation Status
+
+**v1.0.5:** Automated tests cover telemetry recovery, the SOC stop and the departure margin check immediately before a power command. Field validation on a physical wallbox is pending.
 
 The v1.0.4 release passed the Python 3.12/3.13 tests, Home Assistant runtime checks, Hassfest and HACS validation. An initial real-world test confirmed recovery of a stale Stop SOC during an ongoing charge, without disconnecting the vehicle or issuing another Start-Stop command; NORMAL monitoring and automatic vehicle-data refresh resumed. Subsequent Fiat field sessions confirmed the 90% SOC stop, verified unplug, history save and standby restoration. A later telemetry interruption occurred after charging had stopped. Long-session counter continuity and ETA accuracy remain under observation.
 
@@ -73,7 +73,7 @@ Before installing, disable any existing automations or scripts that control the 
 
 After a verified SOC stop, the controller retains the stop while the vehicle is connected. A continuous 69-second physical unplug, with valid BLE and AD state evidence, retires the previous SOC stop. Loss of validity or interrupted continuity resets the unplug proof. Standby ON is permitted only with the station verified empty, Charging OFF, fresh EV-meter power below 30 W, and Start-Stop and Charge Enabled both OFF, subject to the existing safety gates and independent readback confirmation. The next vehicle starts a new control session; the normal path does not depend on history being configured.
 
-For recovery from a stale stop left by an earlier release, v1.0.4 can retire the old logical stop during an **already verified active charge** when a matching archived physical disconnection and counter reset occurred after that stop and before the new cable connection. This requires a changed cable marker, consistent live data, and Start-Stop and Charge Enabled already ON. No Start-Stop command is issued by this reconciliation. Without sufficient evidence, the integration keeps the stop fence and displays a diagnostic warning rather than reporting a completed charge while charging is verified. Unresolved commands and unrelated safety fences are preserved.
+For recovery from a stale stop left by an earlier release, v1.0.4 and later can retire the old logical stop during an **already verified active charge** when a matching archived physical disconnection and counter reset occurred after that stop and before the new cable connection. This requires a changed cable marker, consistent live data, and Start-Stop and Charge Enabled already ON. No Start-Stop command is issued by this reconciliation. Without sufficient evidence, the integration keeps the stop fence and displays a diagnostic warning rather than reporting a completed charge while charging is verified. Unresolved commands and unrelated safety fences are preserved.
 
 ### Vehicle Identification
 

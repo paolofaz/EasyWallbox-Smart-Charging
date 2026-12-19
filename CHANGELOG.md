@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.5
 
 - Protect scheduled charging when the departure margin is unavailable or within the 45-minute guard. Skip discretionary reductions, recheck before dispatch and restore a limiting cap when useful. Preserve unscheduled guest behavior.
 - Require Charge Enabled ON, Automatic mode, no explicit pause and no pending command before recovering automatic control of an ongoing charge after telemetry loss.
