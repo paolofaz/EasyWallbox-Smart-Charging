@@ -298,6 +298,106 @@ class FieldTrial(unittest.IsolatedAsyncioTestCase):
                          [("switch","turn_off"),("switch","turn_on")])
         rows=await self.rows()
         self.assertEqual([r["confirmed_enabled"] for r in rows if r["event"]=="confirmed"],[False,True])
+
+    async def simulate_planning_gap(self, *, minutes=3, departure=30, guest=False,
+                                    lost_identity=False, cap=None, house=2.3):
+        """Replay a seven-minute sample gap followed by fresh, trusted load."""
+        c = self.controller
+        start = now()
+        if guest or lost_identity:
+            self.hass.states["binary_sensor.fiat"].publish("off")
+        if not guest:
+            c.departure_override = start + timedelta(minutes=departure)
+            c._connection = "binary_sensor.fiat"
+        self.hass.states["sensor.floor_a"].publish(house - .1)
+        c._session_id = c._trace_session = "gap"
+        c._online = True
+        c._house_history.extend((start - timedelta(minutes=i), .15)
+                                for i in range(13, 6, -1))
+        if cap is not None:
+            self.publish(C.CONF_REQUESTED_LIMIT, cap)
+            self.publish(C.CONF_CONFIRMED_LIMIT, cap)
+            c._owned_limit = cap
+            c._power_state = rig.controller.State(
+                session_id="gap", phase="LIMITED", cap_kw=cap,
+                last_change=start - timedelta(minutes=12))
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return instant
+
+        with patch.object(rig.controller, "datetime", Clock):
+            for minute in range(minutes):
+                instant = start + timedelta(minutes=minute)
+                for entity in self.hass.states.values():
+                    entity.last_reported = entity.last_updated = instant
+                await c._actuate("gap")
+                if c._pending:
+                    break
+        return [r for r in await self.rows() if r["event"] == "policy"]
+
+    async def test_gap_protects_identified_vehicle(self):
+        rows = await self.simulate_planning_gap()
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            self.assertIsNone(row["facts"]["margin_min"])
+            self.assertFalse(row["budget_unlimited"])
+            self.assertEqual(row["available_budget_kwh"], 0)
+        self.assertEqual(self.hass.services.calls, [])
+
+    async def test_gap_lost_cloud_identity_is_not_guest(self):
+        rows = await self.simulate_planning_gap(lost_identity=True)
+        self.assertFalse(rows[-1]["budget_unlimited"])
+        self.assertEqual(self.hass.services.calls, [])
+
+    async def test_gap_does_not_change_guest_stabilization(self):
+        rows = await self.simulate_planning_gap(guest=True)
+        self.assertTrue(rows[-1]["budget_unlimited"])
+        self.assertEqual(rows[-1]["target_kw"], 1.8)
+        self.assertEqual(self.controller._pending.kind, "power")
+
+    async def test_gap_releases_owned_cap_when_useful(self):
+        rows = await self.simulate_planning_gap(cap=2.0, house=.2)
+        self.assertEqual(rows[-1]["target_kw"], 4.0)
+        self.assertEqual(self.controller._pending.kind, "power")
+
+    async def test_gap_no_further_reduction_while_dpm_binding(self):
+        rows = await self.simulate_planning_gap(cap=2.4, minutes=8)
+        self.assertEqual(rows[-1]["reason"], "limited_dpm_bottleneck")
+        self.assertEqual(self.hass.services.calls, [])
+
+    async def test_gap_sufficient_margin_reenables_stabilization(self):
+        rows = await self.simulate_planning_gap(minutes=19, departure=360)
+        self.assertIsNone(rows[0]["facts"]["margin_min"])
+        self.assertGreater(rows[-1]["facts"]["margin_min"], 45)
+        self.assertEqual(rows[-1]["target_kw"], 1.8)
+        self.assertEqual(len(self.hass.services.calls), 1)
+
+    async def test_gap_known_tight_margin_keeps_zero_budget(self):
+        rows = await self.simulate_planning_gap(minutes=19)
+        self.assertLess(rows[-1]["facts"]["margin_min"], 45)
+        self.assertEqual(rows[-1]["available_budget_kwh"], 0)
+        self.assertEqual(self.hass.services.calls, [])
+
+    async def test_gap_during_intent_save_cancels_reduction(self):
+        c = self.controller
+        save = c._save
+
+        async def lose_history():
+            await save()
+            if c._pending is not None:
+                c._house_history.clear()
+
+        c._save = lose_history
+        rows = await self.simulate_planning_gap(minutes=18, departure=360)
+        self.assertTrue(any(r["action"] == "set_limit" for r in rows))
+        self.assertTrue(any(r["event"] == "cancelled" and
+                            r["reason"] == "insufficient_margin_before_dispatch"
+                            for r in await self.rows()))
+        self.assertIsNone(c._pending)
+        self.assertEqual(self.hass.services.calls, [])
+
     async def test_unknown_vehicle_still_runs_electrical_normal_policy(self):
         # A real guest car may be charging while both configured cloud cables
         # remain OFF. No SOC/departure is invented and no cloud gate is used.

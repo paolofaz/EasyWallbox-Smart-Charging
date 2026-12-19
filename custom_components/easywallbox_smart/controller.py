@@ -33,7 +33,7 @@ from .const import (
 from .decision_journal import DecisionJournal
 from .session_archive import SessionArchive
 from .sources import finite_number, on, power_kw, next_departure
-from .power_policy import Observation, State, evaluate, dpm_only_kw
+from .power_policy import BUDGET_GUARD_MINUTES, Observation, State, evaluate, dpm_only_kw
 from .planner_rate import (estimate_ac_kw, estimate_charge_eta,
                            margin_minutes as estimate_margin)
 from .delay_window import validate_delay
@@ -1994,7 +1994,8 @@ class ChargingController:
         if snapshot["car"] is None:
             if snapshot["charging"] is True and not self._vehicle_conflict(now, cable):
                 self.status, self.reason = ("In carica — veicolo non identificato",
-                                            "guest_vehicle_unlimited_planning_budget")
+                                            "guest_vehicle_unlimited_planning_budget"
+                                            if self._guest_budget(None) else "vehicle_identity_pending")
             elif (self._soc_stop_latch is not None and
                     snapshot["charging"] is False and
                     self._soc_stop_latch.get("cable_marker") ==
@@ -2444,6 +2445,11 @@ class ChargingController:
             return True
         return False
 
+    def _guest_budget(self, car):
+        """Cloud data loss must not turn a scheduled vehicle into a guest."""
+        return (car is None and not self._connection
+                and self._active_departure is None and self.departure_override is None)
+
     async def _actuate(self, session):
         async with self._lock:
             if (self._closed or self._session_id != session or
@@ -2526,23 +2532,21 @@ class ChargingController:
                     self._power_state = desired_state
                     self._record("reconciliation", "session_power_already_confirmed",
                                  confirmed_kw=current["actual"])
+                # Keep None for a missing margin. The policy then protects
+                # departure and restores an owned cap only for useful gain.
+                guest = self._guest_budget(current["car"])
+                margin = self.margin_minutes
+                budget = 0.0
+                if guest:
+                    margin = budget = 1_000_000.0
+                elif margin is not None and self.planning_rate_kw is not None:
+                    budget = max(0.0, margin - BUDGET_GUARD_MINUTES) / 60 * self.planning_rate_kw
                 o = Observation(
                     at=datetime.now(timezone.utc), session_id=self._session_id,
                     connected=True, charging=True, auto=True, trusted=current["trusted"],
                     house_kw=current["house"], house_at=current["house_at"],
                     dpm_kw=float(self.cfg[CONF_EXPECTED_DPM]), current_kw=current["actual"],
-                    # No cloud identity/valid ETA: deliberately use unlimited
-                    # planning flexibility for discretionary load reduction.
-                    # Actual charging still requires BLE+DPM+Shelly evidence.
-                    margin_minutes=(self.margin_minutes
-                                    if self.margin_minutes is not None else 1_000_000.0),
-                    remaining_budget_kwh=(
-                        max(0.0, (self.margin_minutes-45)/60 *
-                            self.planning_rate_kw)
-                        if self.margin_minutes is not None and
-                           self.margin_minutes > 45 and
-                           self.planning_rate_kw is not None
-                        else 1_000_000.0),
+                    margin_minutes=margin, remaining_budget_kwh=budget,
                     max_kw=base,
                 )
                 state, decision = evaluate(o, self._power_state)
@@ -2553,7 +2557,7 @@ class ChargingController:
                                  target_kw=decision.target_kw, phase=decision.phase,
                                  previous_phase=self._power_state.phase, kind=decision.kind,
                                  available_budget_kwh=o.remaining_budget_kwh,
-                                 budget_unlimited=self.margin_minutes is None,
+                                 budget_unlimited=guest,
                                  spent_budget_kwh=state.spent_budget_kwh,
                                  dpm_only_estimated_kw=round(
                                      dpm_only_kw(o.house_kw, o.dpm_kw, base), 3),
@@ -2757,6 +2761,10 @@ class ChargingController:
                 self._reported_binary(self.cfg[CONF_START_STOP]) is not True):
             return "active_charge_not_verified"
         if kind == "power":
+            # Recheck after persisting intent, including guest identification.
+            if (target < self.session_power_kw - .11 and not self._guest_budget(car)
+                    and (self.margin_minutes is None or self.margin_minutes <= BUDGET_GUARD_MINUTES)):
+                return "insufficient_margin_before_dispatch"
             number = self._raw(self.cfg[CONF_REQUESTED_LIMIT])
             limits = [finite_number(number.attributes.get(key)) for key in ("min", "max", "step")]
             low, high, step = limits
