@@ -170,3 +170,17 @@ Queste sono verifiche e ipotesi, non un piano di implementazione approvato. Ries
 - Risolta la proposta precedente. Per auto identificata, anche se il cloud perde temporaneamente l'identità, o con partenza impostata, margine sconosciuto o entro 45 minuti implica budget discrezionale zero. Solo ospiti senza orario e senza precedente identificazione conservano il budget illimitato. Nuova verifica prima dell'invio dopo il salvataggio dell'intento.
 - Riutilizzata la gestione prudente esistente in LIMITED. Se il limite gestito frena la carica si può tornare alla potenza desiderata della sessione. Se il DPM assorbe già tutto il margine di potenza, si evita una scrittura inutile. Invariati stima, ETA, soglie, comandi Start-Stop e firmware.
 - Otto nuove prove sul controller, inclusi il caso sintetico con partenza a 30 minuti (nessuna riduzione), recupero di margine sufficiente, perdita di identità, ospite, limite già attivo e annullamento prima dell'invio. 307 test superati sia su Python 3.12 sia su 3.13, compilazione e JSON verificati. Superata la prova isolata Core 2026.11.1 con la stessa simulazione locale dell'indirizzo di rete. Da confermare sul campo. Nessun rilascio. Per annullare solo questa modifica ripristinare il commit precedente 8d579af sul ramo di test.
+
+## 19 dicembre 2026 — confronto delle potenze durante la ricarica
+
+Tre letture puntuali con carichi domestici bassi. Tutte le potenze in W salvo impostazione. Il netto è la differenza tra contatore e somma dei due rami domestici. Gli scarti sono calcolati rispetto al netto.
+
+| Impostazione | Contatore | Due Shelly | Netto stimato | Wallbox | Sonoff | Scarto wallbox | Scarto Sonoff |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 4 kW | 3944 | 93,1 | 3850,9 | 3863 | 3720 | +12,1 | −130,9 |
+| 3 kW | 3000 | 93,4 | 2906,6 | 2910 | 2826 | +3,4 | −80,6 |
+| 2 kW | 2065 | 101,4 | 1963,6 | 1950 | 1928 | −13,6 | −35,6 |
+
+A 4 kW il dato AD era 3863 W e il dettaglio Sonoff indicava 225 V, 16,85 A e 3720 W. La schermata riepilogativa riportava 3860 e 3715 W. L'app Kia mostrava 3,7 kW. Letture non sincronizzate e risoluzioni diverse. Il confronto non separa perdite di linea, tolleranze e variazioni di carico.
+
+La potenza wallbox sommata ai due Shelly approssima il contatore entro 14 W nei tre campioni. Da verificare con tensioni e carichi diversi. Nessuna garanzia di un tetto istantaneo, di precisione sui kWh cumulativi o di equivalenza tra potenza AC e potenza in batteria. Restano invariati firmware, DPM, storico e sensori usati dal controller.
