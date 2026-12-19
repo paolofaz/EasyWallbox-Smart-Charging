@@ -1661,7 +1661,11 @@ class ChargingController:
     def _update_notice(self, now):
         if self._blocked and self._blocked != "restart_power_evidence_expired_manual_review":
             # Other interlocks, especially unresolved BLE commands, have priority.
-            self.notice = "Controllo sospeso: " + self._blocked
+            if (self._blocked == "session_continuity_unverified"
+                    and self.reason == "soc_stop_pause_reobserved"):
+                self.notice = "Controllo sospeso. Continuità del cavo non verificata."
+            else:
+                self.notice = "Controllo sospeso: " + self._blocked
             return
         if self._restart_review:
             info = self._restart_review_info or {}
@@ -1968,6 +1972,8 @@ class ChargingController:
                 and snapshot["car"] is not None
                 and snapshot["car"][CONF_CABLE] == self._connection
                 and snapshot["charging"] is True and snapshot["trusted"]
+                and snapshot["dpm_normal"] and not self.explicit_pause
+                and self.mode == "automatic" and self._pending is None
                 and self._owned_limit is not None
                 and abs(snapshot["actual"]-self._owned_limit) <= .051):
             self._blocked = None
@@ -2016,7 +2022,24 @@ class ChargingController:
                 self.status = "Manuale" if self.mode == "manual" else "Pausa gestione"
                 self.reason = "user_owns_wallbox"
             elif self._blocked:
-                self.status, self.reason = "Bloccata", self._blocked
+                # A confirmed pause is observable even when cable continuity
+                # is lost. Never infer ownership or re-arm from a pause.
+                if (self._blocked == "session_continuity_unverified"
+                        and self._soc_stop_done and self._soc_stop_latch
+                        and self._soc_stop_latch.get("vehicle") == identity
+                        and self._pending is None and self._saved_attempt is None
+                        and snapshot["trusted"] and snapshot["cable"] is True
+                        and snapshot["charging"] is False
+                        and snapshot["charge_state"] == "Pause"
+                        and snapshot["dpm_parked"]
+                        and self._reported_binary(self.cfg[CONF_START_STOP]) is False
+                        and snapshot["ev_kw"] is not None and 0 <= snapshot["ev_kw"] < .03
+                        and self._owned_limit is not None
+                        and abs(snapshot["actual"] - self._owned_limit) <= .051):
+                    self.status = "Pausa confermata dopo stop SOC"
+                    self.reason = "soc_stop_pause_reobserved"
+                else:
+                    self.status, self.reason = "Bloccata", self._blocked
             elif self._pending:
                 self.status, self.reason = "In attesa conferma", "awaiting_" + self._pending.kind
             elif self._soc_stop_done:
