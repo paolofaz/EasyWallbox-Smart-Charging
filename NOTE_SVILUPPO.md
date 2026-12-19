@@ -148,3 +148,10 @@ Il commit di release avvia nuovamente 276 test automatici (Python 3.12/3.13), Ha
 - [ ] Osservare una successiva connessione auto dopo lo standby ON e il normale salvataggio storico; nessuna prova artificiale vicino a una partenza. Riavvii/blackout prolungati restano scenari da consolidare se si verificano in condizioni sicure.
 
 Queste sono verifiche e ipotesi, non un piano di implementazione approvato. Riesame dopo nuovi diari; modifiche future solo se beneficio concreto e regressioni verificate, con consenso esplicito. Aggiornare anche la fonte unica di progetto al prossimo consolidamento.
+
+## 19 dicembre 2026 — recupero dopo interruzione della telemetria (sviluppo-test)
+
+- Nella prova 1.0.4, dopo Stop SOC confermato, il cavo è passato da sconosciuto a collegato in circa 343 ms. La causa non è determinabile dal diario. La pausa è rimasta effettiva nei campioni disponibili. Il riavvio HA successivo è un evento distinto.
+- Il recupero in carica esisteva già. Il test isolato ha evidenziato che anche Charge Enabled OFF era compatibile con uno snapshot coerente. Ora per riabilitare la gestione in carica servono anche Charge Enabled ON, modalità automatica, nessuna pausa esplicita e nessun comando pendente. Nessun nuovo comando.
+- Dopo Stop SOC, se il veicolo identificato coincide, il limite è confermato, Pause, Charging OFF, Charge Enabled OFF, Start-Stop OFF e misura EV sotto 30 W concordano con dati validi, mostriamo soc_stop_pause_reobserved. È un riscontro elettrico. La continuità del cavo rimane incerta, il controllo resta sospeso e lo stop resta memorizzato. Nessuna tolleranza temporale introdotta. Invariata la verifica di distacco di 69 s.
+- Otto test isolati Python 3.12 con HA simulato superati (python -m unittest discover -s tests -p test_soc_stop_telemetry_gap.py). Verificati anche veicolo diverso, segnali incoerenti, pausa esplicita e ripresa della gestione durante carica valida. Da verificare in HA e sul campo, incluso Start-Stop che il diario precedente non registra direttamente. Nessuna modifica firmware, planner o versione. Per tornare alla stabile mantenere la 1.0.4 pubblicata.
