@@ -192,3 +192,4 @@ La potenza wallbox sommata ai due Shelly approssima il contatore entro 14 W nei 
 - Per auto identificata o partenza impostata, nessuna nuova riduzione discrezionale con margine sconosciuto o ≤ 45 minuti. Verifica ripetuta prima del comando. Ospiti senza orario invariati.
 - Le prove di sviluppo sono documentate sopra. Il workflow su main ripete i test Python 3.12/3.13, Core 2026.11.1, Hassfest e HACS prima della pubblicazione. Da verificare sul campo il recupero della telemetria e il comportamento dopo sospensione DPM.
 - Firmware, misure energetiche e configurazione invariati. In caso di regressione ripristinare v1.0.4 e riavviare Home Assistant.
+- La prima esecuzione su f5222a6 ha bloccato la pubblicazione per due asserzioni ferme a 1.0.4. Aggiornata la versione esatta attesa in test_lovelace_resource e test_structure. Nessuna modifica al codice di esecuzione. Ripetizione completa dei controlli prima del tag.
