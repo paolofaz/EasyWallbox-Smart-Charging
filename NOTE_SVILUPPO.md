@@ -193,3 +193,10 @@ La potenza wallbox sommata ai due Shelly approssima il contatore entro 14 W nei 
 - Le prove di sviluppo sono documentate sopra. Il workflow su main ripete i test Python 3.12/3.13, Core 2026.11.1, Hassfest e HACS prima della pubblicazione. Da verificare sul campo il recupero della telemetria e il comportamento dopo sospensione DPM.
 - Firmware, misure energetiche e configurazione invariati. In caso di regressione ripristinare v1.0.4 e riavviare Home Assistant.
 - La prima esecuzione su f5222a6 ha bloccato la pubblicazione per due asserzioni ferme a 1.0.4. Aggiornata la versione esatta attesa in test_lovelace_resource e test_structure. Nessuna modifica al codice di esecuzione. Ripetizione completa dei controlli prima del tag.
+
+## 28 dicembre 2026 — Verifica sul campo v1.0.5 dopo riavvio HA
+
+- Due segmenti di diario per una stessa ricarica. Riavvio volontario di Home Assistant confermato dall’utente. Riconciliazione in LIMITED circa 35 secondi dopo la perdita di telemetria, con limite confermato a 3,6 kW e potenza desiderata a 4 kW. Ricostruzione delle osservazioni domestiche senza comandi di avvio o arresto. Nelle 47 valutazioni con margine ancora sconosciuto dopo il recupero, budget discrezionale pari a zero.
+- 19 regolazioni di potenza confermate, di cui 11 riduzioni tutte con margine superiore a 45 minuti. Target raggiunto prima della partenza. Il diario termina prima della verifica dello scollegamento e dell’archiviazione.
+- Il 75° percentile dei consumi domestici su 20 minuti può spostarsi bruscamente tra due livelli di carico. Il margine prudenziale è distinto dalla stima di fine carica. Nei due periodi brevi di limitazione (circa 3 e 4 minuti), dopo il ripristino la potenza misurata è salita rispettivamente da 1,92 a 2,23 kW e da 1,75 a 2,07 kW a carico domestico ancora elevato.
+- Si mantengono le soglie e il ripristino tempestivo. Da osservare eventuali cicli ripetuti senza guadagno misurabile a parità di carico. Nessuna modifica al controller o al firmware.
