@@ -23,6 +23,8 @@ class EasyWallboxSessionHistoryCard extends HTMLElement {
   connectedCallback() { this._connect(); }
 
   disconnectedCallback() {
+    this._sensorReady = false;
+    this._historySensor = null;
     this._generation++;
     this._connection?.removeEventListener("ready", this._ready);
     this._subscription?.then(unsub => unsub()).catch(() => {});
@@ -37,6 +39,11 @@ class EasyWallboxSessionHistoryCard extends HTMLElement {
     if (this._connection) this.disconnectedCallback();
     this._connection = conn;
     conn.addEventListener("ready", this._ready);
+    if (!this._ha.user?.is_admin) {
+      this._watchHistorySensor();
+      this._fetch();
+      return;
+    }
     // Subscribe before the first read so an archive change cannot be missed.
     const subscription = conn.subscribeEvents(event => {
       if (this._connection !== conn) return;
@@ -65,8 +72,24 @@ class EasyWallboxSessionHistoryCard extends HTMLElement {
     else this._connect();
   }
 
+  _watchHistorySensor() {
+    // Family accounts cannot subscribe to arbitrary HA bus events.
+    const states = this._ha.states || {};
+    const previous = this._historySensor;
+    const sensor = states[previous?.entity_id] || Object.values(states).find(s =>
+      s.attributes && "totale_osservate" in s.attributes &&
+      "ultima_sessione" in s.attributes &&
+      (!this._config.entry_id ||
+       this._ha.entities?.[s.entity_id]?.config_entry_id === this._config.entry_id));
+    this._historySensor = sensor;
+    if (sensor && previous !== sensor && this._sensorReady) this._fetch();
+    this._sensorReady = true;
+  }
+
   set hass(hass) {
     this._ha = hass;
+    if (this._connection && this._connection === hass.connection && !hass.user?.is_admin)
+      this._watchHistorySensor();
     this._connect();
   }
 

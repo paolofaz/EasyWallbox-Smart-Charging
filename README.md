@@ -113,7 +113,7 @@ type: custom:easywallbox-session-history-card
 
 ### Charging History — ESPHome Cumulative Counters
 
-The card displays one row per completed session with columns: **Charge End, Vehicle, Energy, Duration** (hours/minutes). After a dashboard reload, the bundled card listens for archive changes over WebSocket. A disconnection alone does not create a row. Wait for both firmware counters to reset. The manual refresh button remains available.
+The card displays one row per completed session with columns: **Charge End, Vehicle, Energy, Duration** (hours/minutes). After a dashboard reload, the bundled card listens for archive changes over WebSocket. A disconnection alone does not create a row. Wait for both firmware counters to reset. Non-admin accounts use the existing Sessioni archiviate sensor for automatic updates. Keep it enabled and visible to those accounts. The manual refresh button remains available.
 
 - ESPHome accumulates actual kWh and minutes in the two public sensors `Session Energy` and `Session Duration`, preserving them across pauses.
 - Home Assistant saves the last absolute value of each cumulative counter during the active session. It does not reconstruct resets, sum deltas, or run a secondary timer.

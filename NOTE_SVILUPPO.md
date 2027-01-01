@@ -201,3 +201,4 @@ La potenza wallbox sommata ai due Shelly approssima il contatore entro 14 W nei 
 - Il posticipo indica la compatibilità stimata con la partenza, il margine sotto 30 minuti, un possibile ritardo o dati insufficienti. Usa la stessa riserva prudenziale senza proporre orari passati.
 - Con SOC raggiunto e segnali discordanti si attende conferma. Riprodotto il caso con potenza nulla e Charging ancora attivo. Conservato l’avviso su un eventuale limite residuo.
 - Verifiche locali su Python 3.12 e test Node della scheda con WebSocket simulato. Il workflow ripete le prove Python e controlla la notifica nel runtime HA isolato prima del rilascio. Da verificare nella plancia reale dopo il primo aggiornamento della pagina. Per tornare indietro reinstallare v1.0.5, riavviare HA e ricaricare la plancia.
+- Gli utenti senza permessi amministrativi aggiornano la scheda tramite il sensore Sessioni archiviate. Verificati entrambi i percorsi con Node.

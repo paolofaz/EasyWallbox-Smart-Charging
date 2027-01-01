@@ -18,7 +18,7 @@ test("archive signals refresh one page, coalesce during reads and unsubscribe", 
       return () => { closed++; };
     },
   };
-  const ha = {connection, async callWS(req) {
+  const ha = {user: {is_admin: true}, connection, async callWS(req) {
     assert.equal(req.type, "easywallbox_smart/sessions");
     assert.equal(req.entry_id, "a");
     calls++;
@@ -53,4 +53,23 @@ test("archive signals refresh one page, coalesce during reads and unsubscribe", 
   card.connectedCallback();
   await tick();
   assert.equal(calls, 5);
+});
+
+test("family accounts listen to the history sensor without privileged events", async () => {
+  const card = new Card();
+  let calls = 0;
+  card._render = () => {};
+  card.isConnected = true;
+  card.setConfig({});
+  const entry = {entity_id:"sensor.history", attributes:{ultima_sessione:null, totale_osservate:0}};
+  const ha = {user:{is_admin:false}, connection:{addEventListener() {}},
+    states:{"sensor.history":entry}, async callWS(){calls++;return {count:0};}};
+  card.hass = ha;
+  await tick();
+  card.hass = ha;
+  assert.equal(calls,1);
+  ha.states["sensor.history"] = {...entry,state:"1"};
+  card.hass = ha;
+  await tick();
+  assert.equal(calls,2);
 });
