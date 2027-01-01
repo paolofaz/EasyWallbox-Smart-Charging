@@ -6,7 +6,13 @@
 
 This integration handles charging scheduling and *slow* EV current limit stabilization through the entities provided by the EasyWallbox ESPHome firmware. It does **not** replace the **wallbox's built-in DPM (Dynamic Power Management)**, which must remain active and continues to handle electrical spikes and safety protections.
 
-## What's New in v1.0.5
+## What's New in v1.0.6
+
+- The open history card reloads its current page when a session is archived or history is pruned. It also reloads on reconnect. The event carries only the entry ID and triggers no BLE reads.
+- Delayed start notices distinguish insufficient data, a compatible schedule, less than 30 minutes of estimated slack and a possible late finish under recent household loads. The selected start time stays unchanged.
+- At the SOC target, the status now distinguishes ongoing charging, uncertain readings and a confirmed stop. A conflicting Charging flag and EV meter reading no longer produce an immediate “Completata” status. Existing warnings about a retained limit remain visible.
+
+### v1.0.5
 
 - After a telemetry interruption, an active charge can regain automatic control only when Charge Enabled is ON, the mode is Automatic, no explicit pause or outstanding command exists, and the vehicle, measured charging and confirmed EV limit pass the existing checks.
 - After an acknowledged SOC stop, the controller can display `Pausa confermata dopo stop SOC` when the same vehicle is identified, the limit matches, the wallbox reports `Pause`, the Charging flag and both Start-Stop and Charge Enabled are OFF, and fresh EV power is below 30 W. Cable continuity remains unverified. Control stays suspended and the stored stop remains in place. Recovery of telemetry alone never starts charging.
@@ -24,7 +30,7 @@ No firmware update or configuration migration is required when upgrading from a 
 
 ### Validation Status
 
-**v1.0.5:** Automated tests cover telemetry recovery, the SOC stop and the departure margin check immediately before a power command. Field validation on a physical wallbox is pending.
+**v1.0.6** includes automated tests for the status transitions, scheduling notices and history updates. Validation on a physical installation is pending. With **v1.0.5**, field observations confirmed recovery after a Home Assistant restart and restoration of a limiting cap when the departure margin was unavailable.
 
 The v1.0.4 release passed the Python 3.12/3.13 tests, Home Assistant runtime checks, Hassfest and HACS validation. An initial real-world test confirmed recovery of a stale Stop SOC during an ongoing charge, without disconnecting the vehicle or issuing another Start-Stop command; NORMAL monitoring and automatic vehicle-data refresh resumed. Subsequent Fiat field sessions confirmed the 90% SOC stop, verified unplug, history save and standby restoration. A later telemetry interruption occurred after charging had stopped. Long-session counter continuity and ETA accuracy remain under observation.
 
@@ -107,7 +113,7 @@ type: custom:easywallbox-session-history-card
 
 ### Charging History — ESPHome Cumulative Counters
 
-The card displays one row per completed session with columns: **Charge End, Vehicle, Energy, Duration** (hours/minutes). It updates via WebSocket at most every 30 seconds while the page is open, or on demand via Refresh, with no additional BLE polling.
+The card displays one row per completed session with columns: **Charge End, Vehicle, Energy, Duration** (hours/minutes). After a dashboard reload, the bundled card listens for archive changes over WebSocket. A disconnection alone does not create a row. Wait for both firmware counters to reset. The manual refresh button remains available.
 
 - ESPHome accumulates actual kWh and minutes in the two public sensors `Session Energy` and `Session Duration`, preserving them across pauses.
 - Home Assistant saves the last absolute value of each cumulative counter during the active session. It does not reconstruct resets, sum deltas, or run a secondary timer.

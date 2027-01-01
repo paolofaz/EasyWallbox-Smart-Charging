@@ -1708,17 +1708,24 @@ class ChargingController:
                                + ("attesa conferma pausa DPM 0 A"
                                   if self.real_enabled else
                                   "controllo automatico non abilitato"))
-            elif latest is not None and target > latest:
-                self.notice = (
-                    "Avvio scelto " + target.strftime("%H:%M")
-                    + "; per il target entro la partenza serviva iniziare "
-                    + datetime.fromtimestamp(
-                        round(latest.timestamp()/600)*600,
-                        timezone.utc).astimezone(target.tzinfo).strftime("%H:%M")
-                    + ". Non anticipo l'avvio.")
+            elif now >= self._scheduled_at:
+                self.notice = "Avvio programmato in attesa di conferma"
             else:
-                self.notice = ("Posticipo richiesto per le "
-                               + target.strftime("%H:%M"))
+                # The existing latest start reserves 30 minutes. Use that
+                # reserve only to describe risk, never to move the appointment.
+                prefix = "Avvio programmato alle " + target.strftime("%H:%M")
+                if self._margin_energy_kwh == 0 and self.charging_verified is False:
+                    detail = "Obiettivo già raggiunto"
+                elif latest is None:
+                    detail = "Dati insufficienti per stimare il margine"
+                elif self._scheduled_at > latest + timedelta(minutes=30):
+                    detail = "Con i consumi recenti il target potrebbe slittare oltre la partenza"
+                elif self._scheduled_at > latest:
+                    detail = "Margine stimato inferiore a 30 minuti"
+                else:
+                    detail = "Orario compatibile con la partenza prevista"
+                self.notice = prefix + ". " + detail
+                return
         else:
             self.notice = "Nessun avviso"
         # The estimate is advisory; do not change electrical commands here.
@@ -2059,9 +2066,16 @@ class ChargingController:
                 self.status, self.reason = "In carica — verifica SOC", "waiting_recent_soc_for_stop"
             elif snapshot["target_reached"] is True and snapshot["charging"] is not True:
                 cap = self._power_state.cap_kw if self._power_state else None
-                base = self.session_power_kw
-                if (cap is not None and cap < base-.11 and
-                        self._owned_limit is not None):
+                check_limit = (cap is not None and cap < self.session_power_kw-.11
+                               and self._owned_limit is not None)
+                stopped = (snapshot["charging"] is False and self._telemetry_ok()
+                           and (not self.cfg.get(CONF_CHARGE_STATE) or
+                                snapshot["charge_state"] in ("Vehicle ready", "Pause")))
+                if not stopped:
+                    self.status, self.reason = "Verifica fine ricarica", "completion_unverified"
+                    if check_limit:
+                        self.status += " — limite da verificare"
+                elif check_limit:
                     self.status, self.reason = ("Completata — limite da verificare",
                         "car_stopped_with_earlier_owned_ev_cap_manual_attention")
                 else:
@@ -2075,7 +2089,7 @@ class ChargingController:
                     self.status, self.reason = ("In carica — posticipo non applicato",
                                                 "charging_began_before_safe_pause")
                 elif snapshot["target_reached"] is True:
-                    self.status, self.reason = ("In carica — target stimato",
+                    self.status, self.reason = ("Completamento in corso",
                                                 "possible_vehicle_balancing")
                 else:
                     self.status, self.reason = "In carica", "normal_or_limited"

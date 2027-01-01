@@ -1,4 +1,4 @@
-/* EasyWallbox Smart Charging prior iterations -- user-placeable on-demand paginated history.
+/* EasyWallbox Smart Charging -- user-placeable on-demand paginated history.
  * The card NEVER subscribes to full session arrays, and never writes to EV.
  * The integration registers the JS resource; the user chooses the dashboard.
  */
@@ -13,8 +13,40 @@ class EasyWallboxSessionHistoryCard extends HTMLElement {
     this._result = null;
     this._pending = false;
     this._error = "";
-    this._loaded = false;
-    this._lastFetchAt = 0;
+    this._connection = null;
+    this._subscription = null;
+    this._queued = false;
+    this._generation = 0;
+    this._ready = () => this._fetch();
+  }
+
+  connectedCallback() { this._connect(); }
+
+  disconnectedCallback() {
+    this._generation++;
+    this._connection?.removeEventListener("ready", this._ready);
+    this._subscription?.then(unsub => unsub()).catch(() => {});
+    this._subscription = null;
+    this._connection = null;
+    this._queued = false;
+  }
+
+  _connect() {
+    const conn = this._ha?.connection;
+    if (!this.isConnected || !conn || !this._config || conn === this._connection) return;
+    if (this._connection) this.disconnectedCallback();
+    this._connection = conn;
+    conn.addEventListener("ready", this._ready);
+    // Subscribe before the first read so an archive change cannot be missed.
+    const subscription = conn.subscribeEvents(event => {
+      if (this._connection !== conn) return;
+      if (this._config.entry_id && this._config.entry_id !== event.data.entry_id) return;
+      this._fetch();
+    }, "easywallbox_smart_history_changed");
+    this._subscription = subscription;
+    subscription.catch(() => {}).then(() => {
+      if (this._subscription === subscription) this._fetch();
+    });
   }
 
   setConfig(config) {
@@ -26,42 +58,54 @@ class EasyWallboxSessionHistoryCard extends HTMLElement {
     this._config = config;
     this._size = Number(config.page_size || 20);
     this._offset = 0;
-    this._loaded = false;
-    this._lastFetchAt = 0;
+    this._generation++;
+    this._result = null;
     this._render();
-    if (this._ha) this._fetch();
+    if (this._connection) this._fetch();
+    else this._connect();
   }
 
   set hass(hass) {
     this._ha = hass;
-    // A physical unplug can happen while the dashboard remains open.
-    // Refresh the read-only websocket page at most every 30 seconds;
-    // never poll the wallbox or request BLE traffic.
-    if (this._config && !this._pending &&
-        (!this._loaded || Date.now() - this._lastFetchAt >= 30000)) {
-      this._fetch();
-    }
+    this._connect();
   }
 
   getCardSize() { return 4; }
 
   async _fetch() {
-    if (!this._config || !this._ha || this._pending) return;
+    if (!this.isConnected || !this._config || !this._ha) return;
+    if (this._pending) {
+      this._queued = true;
+      return;
+    }
+    const generation = this._generation;
     this._pending = true;
-    this._loaded = true;
-    this._lastFetchAt = Date.now();
+
     this._render();
     try {
       const request = {type: "easywallbox_smart/sessions",
                        offset: this._offset, limit: this._size};
       if (this._config.entry_id) request.entry_id = this._config.entry_id;
-      this._result = await this._ha.callWS(request);
+      const result = await this._ha.callWS(request);
+      if (generation !== this._generation) return;
+      if (this._offset && this._offset >= result.count) {
+        this._offset = 0;
+        this._queued = true;
+        return;
+      }
+      this._result = result;
       this._error = "";
     } catch (err) {
+      if (generation !== this._generation) return;
       this._error = String(err && err.message || err);
     } finally {
       this._pending = false;
-      this._render();
+      if (this._queued) {
+        this._queued = false;
+        this._fetch();
+      } else if (generation === this._generation) {
+        this._render();
+      }
     }
   }
 

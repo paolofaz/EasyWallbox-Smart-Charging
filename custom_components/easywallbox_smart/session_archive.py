@@ -32,6 +32,12 @@ PLUGGED_STATES = {"Charging", "Vehicle ready", "Pause", "Pending",
 class SessionArchive:
     """Persist the latest absolute totals and wait for firmware closure."""
 
+    def _history_changed(self):
+        """Signal a page invalidation without broadcasting session data."""
+        self._notify()
+        self.hass.bus.async_fire("easywallbox_smart_history_changed",
+                                 {"entry_id": self.entry.entry_id})
+
     def __init__(self, hass, entry, cfg, notify, report=None):
         self.hass, self.entry, self.cfg = hass, entry, cfg
         self.enabled = bool(cfg.get(CONF_SESSION_ENERGY) and
@@ -206,7 +212,7 @@ class SessionArchive:
             self._last_outcome = "record_saved_on_firmware_reset"
             self.total = len(self.sessions)
             self.total_observed += 1
-            self._notify()
+            self._history_changed()
         # Closing and the completed row share the same persisted document.
         self._persist_background()
         if self._report is not None:
@@ -329,7 +335,7 @@ class SessionArchive:
             self.sessions = self.sessions[-keep_last:]
             self.total = len(self.sessions)
             await self._persist()
-            self._notify()
+            self._history_changed()
         return {"removed": removed, "retained": self.total,
                 "total_observed": self.total_observed}
 

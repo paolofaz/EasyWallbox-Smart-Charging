@@ -193,3 +193,11 @@ La potenza wallbox sommata ai due Shelly approssima il contatore entro 14 W nei 
 - Le prove di sviluppo sono documentate sopra. Il workflow su main ripete i test Python 3.12/3.13, Core 2026.11.1, Hassfest e HACS prima della pubblicazione. Da verificare sul campo il recupero della telemetria e il comportamento dopo sospensione DPM.
 - Firmware, misure energetiche e configurazione invariati. In caso di regressione ripristinare v1.0.4 e riavviare Home Assistant.
 - La prima esecuzione su f5222a6 ha bloccato la pubblicazione per due asserzioni ferme a 1.0.4. Aggiornata la versione esatta attesa in test_lovelace_resource e test_structure. Nessuna modifica al codice di esecuzione. Ripetizione completa dei controlli prima del tag.
+
+## 1 gennaio 2027 — v1.0.6
+
+- Aggiornamento diretto su main autorizzato per questa versione. Nessuna modifica alle decisioni di ricarica, alle soglie, allo Stop SOC, al firmware o al formato dello storico.
+- La scheda ascolta easywallbox_smart_history_changed per la propria configurazione e aggiorna la pagina dopo aggiunta o rimozione di righe. Riaggancio alla riconnessione, richieste simultanee accorpate, risorsa Lovelace aggiornata. Nessun dato di sessione nel messaggio. Resta necessario il doppio azzeramento firmware dopo il distacco.
+- Il posticipo indica la compatibilità stimata con la partenza, il margine sotto 30 minuti, un possibile ritardo o dati insufficienti. Usa la stessa riserva prudenziale senza proporre orari passati.
+- Con SOC raggiunto e segnali discordanti si attende conferma. Riprodotto il caso con potenza nulla e Charging ancora attivo. Conservato l’avviso su un eventuale limite residuo.
+- Verifiche locali su Python 3.12 e test Node della scheda con WebSocket simulato. Il workflow ripete le prove Python e controlla la notifica nel runtime HA isolato prima del rilascio. Da verificare nella plancia reale dopo il primo aggiornamento della pagina. Per tornare indietro reinstallare v1.0.5, riavviare HA e ricaricare la plancia.

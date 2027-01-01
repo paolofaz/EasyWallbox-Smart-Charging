@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.6
+
+- The open history card reloads its current page when a session is archived or history is pruned. It also reloads on reconnect. The event carries only the entry ID and triggers no BLE reads.
+- Delayed start notices distinguish insufficient data, a compatible schedule, less than 30 minutes of estimated slack and a possible late finish under recent household loads. The selected start time stays unchanged.
+- At the SOC target, the status now distinguishes ongoing charging, uncertain readings and a confirmed stop. A conflicting Charging flag and EV meter reading no longer produce an immediate “Completata” status. Existing warnings about a retained limit remain visible.
+
 ## 1.0.5
 
 - Protect scheduled charging when the departure margin is unavailable or within the 45-minute guard. Skip discretionary reductions, recheck before dispatch and restore a limiting cap when useful. Preserve unscheduled guest behavior.

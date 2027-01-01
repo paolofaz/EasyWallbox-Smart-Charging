@@ -75,6 +75,7 @@ class ArchiveIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(a.status()["active_duration_min"], 277)
             self.unplug(hass, a)
             self.assertEqual(a.total, 0)
+            self.assertEqual(hass.events, [])
             unplug_at = a._active["unplug_at"]
             self.assertTrue(a.status()["awaiting_firmware_reset"])
             hass.states["sensor.session_energy"].publish("0")
@@ -84,6 +85,8 @@ class ArchiveIntegration(unittest.IsolatedAsyncioTestCase):
             hass.states["sensor.session_duration"].publish("0")
             a._observe()
             self.assertEqual(a.total, 1)
+            self.assertEqual(hass.events, [("easywallbox_smart_history_changed",
+                                            {"entry_id": rig.FakeEntry.entry_id})])
             row = a.sessions[0]
             self.assertEqual((row["energy_kwh"], row["duration_min"]), (14.8, 277))
             self.assertEqual(row["vehicle"], "Kia")

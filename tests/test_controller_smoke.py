@@ -80,6 +80,8 @@ class FakeServices:
 class FakeHass:
     def __init__(self,workdir):
         self.states={}
+        self.events = []
+        self.bus = types.SimpleNamespace(async_fire=lambda *args: self.events.append(args))
         self.services=FakeServices()
         self.config=types.SimpleNamespace(
             time_zone="Europe/Rome",path=lambda *p: str(Path(workdir).joinpath(*p)))
@@ -618,6 +620,44 @@ class RCAdapterSmoke(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(c[0]=="switch" for c in self.hass.services.calls))
         with self.assertRaises(ValueError):
             await self.c.async_set_fixed_target(car[const.CONF_CABLE],87)
+
+    async def test_postponement_notice_preserves_appointment(self):
+        now = datetime.now(timezone.utc)
+        self.c.delay_enabled = True
+        self.c.charging_verified = False
+        self.c._scheduled_at = now + timedelta(hours=2)
+        self.c._margin_energy_kwh = 4
+        self.c.planning_rate_kw = 2
+        for minutes, label in ((300, "compatibile"), (250, "inferiore"),
+                               (60, "potrebbe slittare")):
+            self.c.departure = now + timedelta(minutes=minutes)
+            self.c._update_notice(now)
+            self.assertIn(label, self.c.notice)
+            self.assertEqual(self.c.notice.count(":"), 1)
+            self.assertFalse(self.c._safe_start_due(now))
+        self.c.planning_rate_kw = None
+        self.c._update_notice(now)
+        self.assertIn("Dati insufficienti", self.c.notice)
+        self.assertEqual(self.hass.services.calls, [])
+
+    async def test_completion_requires_matching_meter_and_wallbox(self):
+        states = self.hass.states
+        states["sensor.fiat_soc"].publish("100")
+        self.c.refresh()
+        self.assertEqual(self.c.status, "Completamento in corso")
+        states["sensor.ev"].publish("0")
+        self.c.refresh()
+        self.assertEqual(self.c.status, "Verifica fine ricarica")
+        states["binary_sensor.wallbox_charging"].publish("off")
+        self.c.refresh()
+        self.assertEqual(self.c.status, "Verifica fine ricarica")
+        states["sensor.wallbox_charge_state"].publish("Vehicle ready")
+        self.c.refresh()
+        self.assertEqual(self.c.status, "Completata")
+        states["sensor.ev"].publish("unavailable")
+        self.c.refresh()
+        self.assertEqual(self.c.status, "Verifica fine ricarica")
+        self.assertEqual(self.hass.services.calls, [])
 
     async def test_explicit_start_never_anticipated_even_when_target_impossible(self):
         now=datetime.now(timezone.utc)

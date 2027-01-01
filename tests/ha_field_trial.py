@@ -257,6 +257,13 @@ async def exercise(hass, root):
                    c._pending is None, 8)
     publish(cfg["wallbox_charging"], "off")
     kw("sensor.trial_ev", 0)
+    history_events = []
+    @callback
+    def capture_history_event(event):
+        history_events.append(event)
+
+    unsubscribe = hass.bus.async_listen(
+        "easywallbox_smart_history_changed", capture_history_event)
     publish(car["cable"], "off")
     publish(cfg["charge_state"], "Cable Unplugged")
     publish(cfg["wallbox_connected"], "off")
@@ -270,6 +277,9 @@ async def exercise(hass, root):
     assert c.session_history.total == 0
     publish(cfg["session_duration"], 0, unit_of_measurement="min")
     await wait_for(lambda: c.session_history.total == 1)
+    await hass.async_block_till_done()
+    unsubscribe()
+    assert [dict(ev.data) for ev in history_events] == [{"entry_id": entry.entry_id}]
     saved_row = c.session_history.sessions[0]
     assert (saved_row["energy_kwh"], saved_row["duration_min"]) == (5.2, 83), saved_row
     # Advance the verified state-3 hold without a real-world two-minute sleep.
